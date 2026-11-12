@@ -33,10 +33,10 @@ telescope.load_extension("fzf")
 telescope.load_extension("live_grep_args")
 
 local fd_all = {
-    "fd", "--type", "file", "--hidden", "--no-ignore",
+    "fd", "--type", "file", "--hidden", "--no-ignore", "--follow",
     "--ignore-file", os.getenv("HOME") .. "/.fdignore"
 }
-local fd_respect_ignore = { "fd", "--type", "file" }
+local fd_respect_ignore = { "fd", "--type", "file", "--follow" }
 
 -- <leader>h toggles between all files and respecting .gitignore/hidden, keeping the prompt
 local function find_files(show_all, prompt)
