@@ -1,3 +1,46 @@
+-- Staged `@file:L1-L5` refs, flushed into one OpenCode prompt by <leader>oo
+---@type string[]
+local opencode_refs = {}
+
+---@param ref string? e.g. "src/a.py:L10-L20"; nil (unnamed buffer) is ignored
+---@param note string? free text appended after the ref, e.g. "this loop is O(n^2)"
+local function stage_ref(ref, note)
+  if not ref then return end
+  local entry = "@" .. ref .. ((note and note ~= "") and (" " .. note) or "")
+  table.insert(opencode_refs, entry)
+end
+
+---Multi-line editor float. <cr> (normal) / <C-s> confirms, q / <Esc> (normal) cancels.
+---@param title string
+---@param lines string[]
+---@param on_confirm fun(lines: string[])
+local function edit_lines(title, lines, on_confirm)
+  local function confirm(self)
+    local edited = vim.api.nvim_buf_get_lines(self.buf, 0, -1, false)
+    vim.cmd.stopinsert()
+    self:close()
+    on_confirm(edited)
+  end
+  local win = Snacks.win({
+    title = title .. "(<cr>/<C-s> ok, q cancel) ",
+    text = lines,
+    width = 0.6,
+    height = 0.3,
+    border = "rounded",
+    ft = "markdown",
+    wo = { wrap = true },
+    keys = {
+      q = "close",
+      ["<esc>"] = "close",
+      ["<cr>"] = { confirm, mode = "n" },
+      ["<c-s>"] = { confirm, mode = { "n", "i" } },
+    },
+  })
+  -- Cursor at end, ready to type
+  vim.api.nvim_win_set_cursor(win.win, { math.max(#lines, 1), 1e5 })
+  vim.cmd.startinsert({ bang = true })
+end
+
 return {
   -- {
   --   'milanglacier/minuet-ai.nvim',
@@ -61,23 +104,6 @@ return {
           },
           picker = {
             enabled = true, -- Enhances Select
-            actions = {
-              opencode_send = function(picker) ---@param picker snacks.Picker
-                local items = vim.tbl_map(function(item) ---@param item snacks.picker.Item
-                  return item.file
-                  and require("opencode").format({ path = item.file, from = item.pos, to = item.end_pos })
-                  or item.text
-                end, picker:selected({ fallback = true }))
-                require("opencode").prompt(table.concat(items, ", ") .. " ")
-              end,
-            },
-            win = {
-              input = {
-                keys = {
-                  ["<a-a>"] = { "opencode_send", mode = { "n", "i" } },
-                },
-              },
-            },
           },
         },
       },
@@ -111,6 +137,45 @@ return {
         end,
         { desc = "Send to OpenCode", expr = true }
       )
+
+      -- Stage current line / visual line range as a ref
+      vim.keymap.set({ "n", "x" }, "<leader>oa", function()
+        local l1, l2 = vim.fn.line("."), vim.fn.line("v")
+        if vim.fn.mode() == "n" then l2 = l1 end
+        -- Capture the ref now: the range is gone once input() takes focus
+        local ref = require("opencode").format({
+          buf = 0,
+          from = { math.min(l1, l2) },
+          to = { math.max(l1, l2) },
+          rel = vim.fn.getcwd(),
+        })
+        -- "x" runs it now (not queued), else the Esc lands inside the input popup
+        vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
+        -- One ref per line: a proxy for what <leader>oo will send (staged refs + new ref).
+        -- <cr> (normal) / <C-s> replaces the staged list with the edited lines; q / Esc cancels
+        local parts = vim.list_extend({}, opencode_refs)
+        if ref then table.insert(parts, "@" .. ref) end
+        edit_lines(" Staged refs ", parts, function(lines)
+          opencode_refs = vim.tbl_filter(function(l) return vim.trim(l) ~= "" end, lines)
+        end)
+      end, { desc = "Stage range for OpenCode (+ note)" })
+
+      -- Flush: staged refs + empty last line for the question; the whole buffer is sent.
+      -- (opencode's own "..." ask is single-line, so we send a plain prompt instead)
+      vim.keymap.set("n", "<leader>oo", function()
+        local lines = vim.list_extend({}, opencode_refs)
+        table.insert(lines, "")
+        edit_lines(" Ask OpenCode ", lines, function(edited)
+          local text = vim.trim(table.concat(edited, "\n"))
+          if text == "" then return end
+          opencode_refs = {}
+          require("opencode").prompt(text)
+        end)
+      end, { desc = "Ask OpenCode with staged refs" })
+
+      vim.keymap.set("n", "<leader>oc", function()
+        opencode_refs = {}
+      end, { desc = "Clear staged OpenCode refs" })
 
       vim.keymap.set(
         "n",
