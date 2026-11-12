@@ -17,3 +17,13 @@ default-command = [
   | tracked_remote_bookmarks()
   ''',
 ]
+
+[revset-aliases]
+# builtin: trunk() | tags() | untracked_remote_bookmarks() | untracked_remote_tags()
+# Drop untracked bookmarks on origin so colleagues' PRs (xxx@origin) are editable
+"immutable_heads()" = '''
+  trunk()
+  | tags()
+  | untracked_remote_bookmarks(remote=~exact:"origin")
+  | untracked_remote_tags()
+'''
